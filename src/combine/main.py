@@ -28,8 +28,6 @@ DISPLAY_WIDTH = 720
 VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "OFF"]
 ALERT_HOLD_SECONDS = 0.1
 
-
-# Set this to the one video file to analyze. Webcam index strings such as "0" also work.
 VIDEO_PATH = os.path.join("assets", "CD.mp4")
 ALERT_SOUND_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -41,7 +39,6 @@ _MCI_ALERT_OPEN = False
 
 
 class AlertPersistence:
-    """Fire once when AGITATED has remained continuous for the hold duration."""
 
     def __init__(self, hold_seconds):
         self.hold_seconds = hold_seconds
@@ -66,7 +63,6 @@ class AlertPersistence:
 
 
 def play_crowd_alert():
-    """Start the alert sound without blocking video processing."""
     global _MCI_ALERT_OPEN
     if not os.path.isfile(ALERT_SOUND_PATH):
         print(f"Alert sound not found: {ALERT_SOUND_PATH}", file=sys.stderr)

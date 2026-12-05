@@ -47,7 +47,6 @@ def configure_cpu_threads():
             try:
                 torch.set_num_interop_threads(num_cores)
             except RuntimeError:
-                # Another torch operation may have initialized the inter-op pool.
                 pass
             _TORCH_INTEROP_CONFIGURED = True
 

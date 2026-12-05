@@ -60,7 +60,6 @@ cfg = {
 
 
 def vgg19(pretrained_imagenet=False):
-    """Build DM-Count VGG19, optionally initializing its feature layers from ImageNet."""
     model = VGG(make_layers(cfg["E"]))
     if pretrained_imagenet:
         state = torch.hub.load_state_dict_from_url(model_urls["vgg19"])

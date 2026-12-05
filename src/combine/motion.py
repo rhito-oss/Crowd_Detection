@@ -22,7 +22,6 @@ COLORS = {
 
 
 def compute_flow(prev_gray, gray):
-    """Farneback dense optical flow. Returns an (H, W, 2) array of (dx, dy)."""
     return cv2.calcOpticalFlowFarneback(
         prev_gray,
         gray,
@@ -38,7 +37,6 @@ def compute_flow(prev_gray, gray):
 
 
 def analyze_flow(flow, prev_speed=None, dt=0.1):
-    """Turn a flow field into crowd-level motion metrics."""
     fx, fy = flow[..., 0], flow[..., 1]
     mag = np.sqrt(fx ** 2 + fy ** 2)
     _, w = mag.shape
@@ -78,7 +76,6 @@ def analyze_flow(flow, prev_speed=None, dt=0.1):
 
 
 def confidence_parser(x, y, n, w):
-    """Map a value to the original weighted confidence bands, including boundaries."""
     c = 0
     if w == 3:
         m = (x + y) / 2
@@ -118,7 +115,7 @@ def classify(spread, chaos, acc, crowd_count=0):
         + acc_confidence
         + spread_confidence
     )
-    # Maximum score is 11: count (4), chaos (3), acceleration (2), spread (2).
+    
     if confidence_sum <= 4:
         return "CALM"
     if confidence_sum <= 7:
