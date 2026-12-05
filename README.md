@@ -1,6 +1,12 @@
 # Combine: Crowd Motion and Crowd Counting
 
-Combine combines Farneback optical flow for crowd motion analysis with DM-Count for crowd counting and density estimation.
+**Combine** is a real-time crowd monitoring and anomaly detection system that fuses **crowd counting** with **crowd motion analysis** to detect overcrowding and panic events in video streams or live webcam feeds.
+
+## Overview & Purpose
+
+- **Role:** Automated surveillance and crowd safety assistant that continuously estimates crowd size, tracks movement dynamics, classifies the scene state (`NORMAL`, `CROWDED`, or `PANIC`), and triggers an audio alert (`assets\crowd_alert.mp3`) when thresholds are exceeded.
+- **Why OpenCV (Farneback Optical Flow):** OpenCV (`cv2.calcOpticalFlowFarneback`) computes dense pixel-level motion vectors between consecutive frames without requiring per-person tracking. From these vectors, Combine derives speed, directional spread, chaos, and acceleration—making it effective at detecting sudden dispersion, surging, or panic in dense crowds.
+- **Why DM-Count (VGG-19 Backbone):** Combine uses **DM-Count** (Distribution Matching for Crowd Counting) built on a **VGG-19** convolutional backbone (`model_qnrf.pth`, trained on UCF-QNRF). Unlike bounding-box detectors (e.g., YOLO) that struggle when people heavily overlap or are far from the camera, DM-Count predicts a spatial **density map** whose sum gives an accurate crowd count even in high-density, occluded scenes.
 
 ## Installation
 
