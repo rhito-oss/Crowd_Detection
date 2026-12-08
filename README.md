@@ -140,4 +140,3 @@ flowchart TD
     HUD --> Display["main.py: cv2.imshow() + Space (pause) / Q or Esc (quit)"]
     Display --> ReadFrame
 ```
-
