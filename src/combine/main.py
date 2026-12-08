@@ -157,6 +157,12 @@ def parse_args():
         default=True,
         help="Loop video playback (enabled by default; use --no-loop to stop at the end)",
     )
+    parser.add_argument(
+        "--alert",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Play audio alert on AGITATED state (enabled by default; use --no-alert to disable)",
+    )
     return parser.parse_args()
 
 
@@ -257,7 +263,7 @@ def run_source(source, args):
                     level = classify(smooth["spread"], smooth["chaos"], smooth["acc"], count)
 
                     now = time.time()
-                    if alert_persistence.update(level, now):
+                    if args.alert and alert_persistence.update(level, now):
                         play_crowd_alert()
 
                     if now - last_print > 1.0:

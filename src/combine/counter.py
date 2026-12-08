@@ -151,7 +151,6 @@ class AsyncCrowdCounter:
             return self._density, self._count, self._infer_ms
 
     def get_latest_status(self):
-        """Return the latest result, its input sequence, and any worker error."""
         with self._lock:
             return (
                 self._density,
