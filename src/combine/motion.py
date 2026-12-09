@@ -13,7 +13,7 @@ WARM_UP_STEPS = 5
 STILL_SPEED = 1.0
 FAST_SPEED = 1.5
 CHAOS_LIMIT = 0.6
-
+AGITATION = 8
 COLORS = {
     "CALM": (0, 200, 0),
     "NORMAL": (0, 165, 255),
@@ -29,7 +29,7 @@ def compute_flow(prev_gray, gray):
         pyr_scale=0.5,
         levels=3,
         winsize=15,
-        iterations=3,
+        iterations=5,
         poly_n=5,
         poly_sigma=1.2,
         flags=0,
@@ -103,11 +103,25 @@ def confidence_parser(x, y, n, w):
     return c
 
 
+CROWD_COUNT_CONF_PARAMS = (75, 345, 2)
+CHAOS_CONF_PARAMS = (0.70, 0.90, 3)
+ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+
+
 def classify(spread, chaos, acc, crowd_count=0):
-    crowd_count_confidence = confidence_parser(500, 1000, crowd_count, 3)
-    chaos_confidence = confidence_parser(0.70, 0.90, chaos, 2)
-    acc_confidence = confidence_parser(-0.5, 0.5, acc, 1)
-    spread_confidence = confidence_parser(-0.003, 0.003, spread, 1)
+    crowd_count_confidence = confidence_parser(
+        CROWD_COUNT_CONF_PARAMS[0], CROWD_COUNT_CONF_PARAMS[1], crowd_count, CROWD_COUNT_CONF_PARAMS[2]
+    )
+    chaos_confidence = confidence_parser(
+        CHAOS_CONF_PARAMS[0], CHAOS_CONF_PARAMS[1], chaos, CHAOS_CONF_PARAMS[2]
+    )
+    acc_confidence = confidence_parser(
+        ACC_CONF_PARAMS[0], ACC_CONF_PARAMS[1], acc, ACC_CONF_PARAMS[2]
+    )
+    spread_confidence = confidence_parser(
+        SPREAD_CONF_PARAMS[0], SPREAD_CONF_PARAMS[1], spread, SPREAD_CONF_PARAMS[2]
+    )
 
     confidence_sum = (
         crowd_count_confidence
@@ -115,10 +129,10 @@ def classify(spread, chaos, acc, crowd_count=0):
         + acc_confidence
         + spread_confidence
     )
-    
+
     if confidence_sum <= 4:
         return "CALM"
-    if confidence_sum <= 7:
+    if confidence_sum <= AGITATION:
         return "NORMAL"
     return "AGITATED"
 

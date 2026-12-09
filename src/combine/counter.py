@@ -15,6 +15,7 @@ DEFAULT_MODEL_PATH = os.path.join(
     "model_qnrf.pth",
 )
 MODEL_FILE_ID = "1nnIHPaV9RGqK8JHL645zmRvkNrahD9ru"
+COUNT_SCALE = 1.0
 _TORCH_THREAD_LOCK = threading.Lock()
 _TORCH_INTEROP_CONFIGURED = False
 
@@ -53,8 +54,9 @@ def configure_cpu_threads():
 
 class CrowdCounter:
 
-    def __init__(self, model_path=DEFAULT_MODEL_PATH, device=None):
+    def __init__(self, model_path=DEFAULT_MODEL_PATH, device=None, count_scale=COUNT_SCALE):
         model_path = ensure_model_weights(model_path)
+        self.count_scale = count_scale
 
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         if self.device.type == "cpu":
@@ -90,7 +92,7 @@ class CrowdCounter:
         inp = ((inp - self.mean) / self.std).contiguous(memory_format=torch.channels_last)
         with torch.inference_mode():
             density, _ = self.model(inp)
-        count = int(torch.sum(density).item())
+        count = int(round(torch.sum(density).item() * self.count_scale))
         vis_img = density[0, 0].cpu().numpy().astype(np.float32, copy=False)
         peak = float(vis_img.max()) if vis_img.size else 0.0
         if self._density_peak_ema is None:

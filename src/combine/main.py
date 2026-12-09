@@ -1,4 +1,4 @@
-# Importing nessesary external libraries 
+# Importing nessesary external libraries
 import argparse
 import ctypes
 import os
@@ -9,7 +9,7 @@ import time
 import cv2
 import numpy as np
 
-# Importing functions and deafult model path from the counter file 
+# Importing functions and deafult model path from the counter file
 from combine.counter import AsyncCrowdCounter, CrowdCounter, DEFAULT_MODEL_PATH
 import combine.motion as motion
 
@@ -32,25 +32,52 @@ from combine.motion import (
 
 DISPLAY_WIDTH = 720
 VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "OFF"]
-VIDEO_PATH = os.path.join("assets", "vids", "1.mp4")
+VIDEO_PATH = os.path.join("assets", "vids", "4.mp4")
 ALERT_HOLD_SECONDS = 0.5
 _MCI_ALERT_ALIAS = "combine_crowd_alert"
 _MCI_ALERT_OPEN = False
 
 # Per-video threshold overrides
+COUNT_SCALE = 1.0
 match os.path.basename(VIDEO_PATH):
     case "1.mp4":
         motion.STILL_SPEED = 1.0
         motion.FAST_SPEED = 1.5
         motion.CHAOS_LIMIT = 0.6
+        motion.CROWD_COUNT_CONF_PARAMS = (40, 75, 3)
+        motion.CHAOS_CONF_PARAMS = (0.35, 0.55, 2)
+        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+        COUNT_SCALE = 1.0
+
     case "2.mp4":
-        motion.STILL_SPEED = 0.8
-        motion.FAST_SPEED = 1.3
-        motion.CHAOS_LIMIT = 0.5
-    case _:
+        motion.STILL_SPEED = 1.0
+        motion.FAST_SPEED = 1.0
+        motion.CHAOS_LIMIT = 1.0
+        motion.CROWD_COUNT_CONF_PARAMS = (60, 80, 3)
+        motion.CHAOS_CONF_PARAMS = (0.50, 0.70, 2)
+        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+        COUNT_SCALE = 0.7
+    case "3.mp4":
         motion.STILL_SPEED = STILL_SPEED
         motion.FAST_SPEED = FAST_SPEED
         motion.CHAOS_LIMIT = CHAOS_LIMIT
+        motion.CROWD_COUNT_CONF_PARAMS = (250, 800, 3)
+        motion.CHAOS_CONF_PARAMS = (0.80, 0.95, 2)
+        motion.ACC_CONF_PARAMS = (-0.8, 0.8, 1)
+        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+        COUNT_SCALE = 1.0
+
+    case "4.mp4":
+        motion.STILL_SPEED = STILL_SPEED
+        motion.FAST_SPEED = FAST_SPEED
+        motion.CHAOS_LIMIT = CHAOS_LIMIT
+        motion.CROWD_COUNT_CONF_PARAMS = (100, 400, 3)
+        motion.CHAOS_CONF_PARAMS = (0.70, 0.90, 2)
+        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+        COUNT_SCALE = 1.0
 
 ALERT_SOUND_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -175,8 +202,8 @@ def parse_args():
     parser.add_argument(
         "--loop",
         action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Loop video playback (disabled by default; use --loop to repeat)",
+        default=True,
+        help="Loop video playback (enabled by default; use --no-loop to stop at the end)",
     )
     parser.add_argument(
         "--alert",
@@ -199,7 +226,7 @@ def run_source(source, args):
         sys.exit(1)
 
     print(f"Loading DM-Count model from {args.model}...")
-    counter = AsyncCrowdCounter(CrowdCounter(model_path=args.model)).start()
+    counter = AsyncCrowdCounter(CrowdCounter(model_path=args.model, count_scale=COUNT_SCALE)).start()
 
     window = "Combined Crowd Analysis (Farneback + DM-Count)"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
