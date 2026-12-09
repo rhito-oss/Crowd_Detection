@@ -1,3 +1,4 @@
+# Importing nessesary external libraries 
 import argparse
 import ctypes
 import os
@@ -5,17 +6,22 @@ import shutil
 import subprocess
 import sys
 import time
-
 import cv2
 import numpy as np
 
+# Importing functions and deafult model path from the counter file 
 from combine.counter import AsyncCrowdCounter, CrowdCounter, DEFAULT_MODEL_PATH
+import combine.motion as motion
+
 from combine.motion import (
     ACC_SMOOTH,
+    CHAOS_LIMIT,
     COLORS,
+    FAST_SPEED,
     FRAME_GAP,
     PROC_WIDTH,
     SMOOTH,
+    STILL_SPEED,
     WARM_UP_STEPS,
     analyze_flow,
     classify,
@@ -24,20 +30,33 @@ from combine.motion import (
     draw_heat,
 )
 
-DISPLAY_WIDTH = 720 # Change each vid to have this resolution 
+DISPLAY_WIDTH = 720
 VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "OFF"]
-ALERT_HOLD_SECONDS = 0.1 # Change 
+VIDEO_PATH = os.path.join("assets", "vids", "1.mp4")
+ALERT_HOLD_SECONDS = 0.5
+_MCI_ALERT_ALIAS = "combine_crowd_alert"
+_MCI_ALERT_OPEN = False
 
-# VIDEO_PATH = os.path.join("assets", "CD.mp4") # Loop 
-VIDEO_PATH = "0"
+# Per-video threshold overrides
+match os.path.basename(VIDEO_PATH):
+    case "1.mp4":
+        motion.STILL_SPEED = 1.0
+        motion.FAST_SPEED = 1.5
+        motion.CHAOS_LIMIT = 0.6
+    case "2.mp4":
+        motion.STILL_SPEED = 0.8
+        motion.FAST_SPEED = 1.3
+        motion.CHAOS_LIMIT = 0.5
+    case _:
+        motion.STILL_SPEED = STILL_SPEED
+        motion.FAST_SPEED = FAST_SPEED
+        motion.CHAOS_LIMIT = CHAOS_LIMIT
 
 ALERT_SOUND_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "assets",
     "crowd_alert.mp3",
 )
-_MCI_ALERT_ALIAS = "combine_crowd_alert"
-_MCI_ALERT_OPEN = False
 
 
 class AlertPersistence:
@@ -170,12 +189,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    if VIDEO_PATH.isdigit():
-        run_source(VIDEO_PATH, args)
-        return
-    for i in range(1, 7):
-        video_path = os.path.join("assets", "vids", f"{i}.mp4")
-        run_source(video_path, args)
+    run_source(VIDEO_PATH, args)
 
 
 def run_source(source, args):
