@@ -28,7 +28,9 @@ DISPLAY_WIDTH = 720 # Change each vid to have this resolution
 VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "OFF"]
 ALERT_HOLD_SECONDS = 0.1 # Change 
 
-VIDEO_PATH = os.path.join("assets", "CD.mp4") # Loop 
+# VIDEO_PATH = os.path.join("assets", "CD.mp4") # Loop 
+VIDEO_PATH = "0"
+
 ALERT_SOUND_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "assets",
@@ -168,6 +170,9 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if VIDEO_PATH.isdigit():
+        run_source(VIDEO_PATH, args)
+        return
     for i in range(1, 7):
         video_path = os.path.join("assets", "vids", f"{i}.mp4")
         run_source(video_path, args)
