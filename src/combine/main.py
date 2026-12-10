@@ -54,7 +54,7 @@ DEFAULT_RISK_PATH = os.path.join(
     "assets",
     "risk_model.joblib",
 )
-VIDEO_PATH = os.path.join("assets", "vids", "5.mp4")
+VIDEO_PATH = os.path.join("assets", "vids", "4.mp4")
 # VIDEO_PATH = "0"
 
 
