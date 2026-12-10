@@ -1,6 +1,6 @@
-import torch
-import torch.nn as nn
-from torch.nn import functional as F
+import torch  # Core PyTorch library for tensors and model weight loading
+import torch.nn as nn  # Neural network layers and base nn.Module class
+from torch.nn import functional as F  # Stateless functions like bilinear interpolation
 
 __all__ = ["vgg19"]
 

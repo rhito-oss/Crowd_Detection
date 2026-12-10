@@ -11,6 +11,7 @@ import numpy as np
 
 # Importing functions and deafult model path from the counter file
 from combine.counter import AsyncCrowdCounter, CrowdCounter, DEFAULT_MODEL_PATH
+from combine.emailer import send_alert_async
 import combine.motion as motion
 
 from combine.motion import (
@@ -33,7 +34,12 @@ from combine.motion import (
 DISPLAY_WIDTH = 720
 VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "OFF"]
 VIDEO_PATH = os.path.join("assets", "vids", "4.mp4")
+# VIDEO_PATH = "0" 
+
+
 ALERT_HOLD_SECONDS = 0.5
+EMAIL_CONSECUTIVE_AGITATED = 2
+EMAIL_COOLDOWN_SECONDS = 120
 _MCI_ALERT_ALIAS = "combine_crowd_alert"
 _MCI_ALERT_OPEN = False
 
@@ -65,7 +71,7 @@ match os.path.basename(VIDEO_PATH):
         motion.CHAOS_LIMIT = CHAOS_LIMIT
         motion.CROWD_COUNT_CONF_PARAMS = (250, 800, 3)
         motion.CHAOS_CONF_PARAMS = (0.80, 0.95, 2)
-        motion.ACC_CONF_PARAMS = (-0.8, 0.8, 1)
+        motion.ACC_CONF_PARAMS = (-1.0, 1.0, 1)
         motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
         COUNT_SCALE = 1.0
 
@@ -78,12 +84,46 @@ match os.path.basename(VIDEO_PATH):
         motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
         motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
         COUNT_SCALE = 1.0
+    case "5.mp4":
+        motion.STILL_SPEED = STILL_SPEED
+        motion.FAST_SPEED = FAST_SPEED
+        motion.CHAOS_LIMIT = CHAOS_LIMIT
+        motion.CROWD_COUNT_CONF_PARAMS = (75, 500, 3)
+        motion.CHAOS_CONF_PARAMS = (0.80, 0.90, 2)
+        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
+        COUNT_SCALE = 0.9
 
 ALERT_SOUND_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "assets",
     "crowd_alert.mp3",
 )
+
+
+class EmailAlertPersistence:
+
+    def __init__(self, consecutive_required, cooldown_seconds):
+        self.consecutive_required = consecutive_required
+        self.cooldown_seconds = cooldown_seconds
+        self.consecutive_agitated = 0
+        self.last_sent_at = None
+
+    def reset(self):
+        self.consecutive_agitated = 0
+
+    def update(self, level, now):
+        if level != "AGITATED":
+            self.consecutive_agitated = 0
+            return False
+        self.consecutive_agitated += 1
+        if self.consecutive_agitated < self.consecutive_required:
+            return False
+        if self.last_sent_at is not None and now - self.last_sent_at < self.cooldown_seconds:
+            return False
+        self.last_sent_at = now
+        self.consecutive_agitated = 0
+        return True
 
 
 class AlertPersistence:
@@ -252,6 +292,9 @@ def run_source(source, args):
     display = None
     writer = None
     alert_persistence = AlertPersistence(ALERT_HOLD_SECONDS)
+    email_alert_persistence = EmailAlertPersistence(
+        EMAIL_CONSECUTIVE_AGITATED, EMAIL_COOLDOWN_SECONDS
+    )
     last_counter_error = None
 
     print("Running. q/ESC = quit, SPACE = pause, V = change view")
@@ -272,6 +315,7 @@ def run_source(source, args):
                             smooth = {key: 0.0 for key in smooth}
                             level = "CALM"
                             alert_persistence.reset()
+                            email_alert_persistence.reset()
                             continue
                         print("End of video.")
                         break
@@ -313,6 +357,11 @@ def run_source(source, args):
                     now = time.time()
                     if args.alert and alert_persistence.update(level, now):
                         play_crowd_alert()
+                    if args.alert and email_alert_persistence.update(level, now):
+                        send_alert_async(
+                            subject="ALERT! Agitated Crowd Detected",
+                            body=f"State: {level} | Count: {count} | Chaos: {smooth['chaos']:.2f} | Spread: {smooth['spread']:.3f}",
+                        )
 
                     if now - last_print > 1.0:
                         print(

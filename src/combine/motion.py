@@ -1,5 +1,8 @@
+# Importing Libraries
 import cv2
 import numpy as np
+
+# Constants for flow analysis
 
 PROC_WIDTH = 320
 FRAME_GAP = 3
@@ -14,15 +17,25 @@ STILL_SPEED = 1.0
 FAST_SPEED = 1.5
 CHAOS_LIMIT = 0.6
 AGITATION = 8
+
+# Colors for different crowd density levels 
+
 COLORS = {
     "CALM": (0, 200, 0),
     "NORMAL": (0, 165, 255),
     "AGITATED": (0, 0, 255),
 }
 
+# Confidence parameters
+CROWD_COUNT_CONF_PARAMS = (75, 345, 3)
+CHAOS_CONF_PARAMS = (0.70, 0.90, 2)
+ACC_CONF_PARAMS = (-0.5, 0.5, 1)
+SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
 
+
+# 
 def compute_flow(prev_gray, gray):
-    return cv2.calcOpticalFlowFarneback(
+    return cv2.calcOpticalFlowFarneback(  
         prev_gray,
         gray,
         None,
@@ -35,6 +48,7 @@ def compute_flow(prev_gray, gray):
         flags=0,
     )
 
+# Analyzing flow
 
 def analyze_flow(flow, prev_speed=None, dt=0.1):
     fx, fy = flow[..., 0], flow[..., 1]
@@ -103,10 +117,6 @@ def confidence_parser(x, y, n, w):
     return c
 
 
-CROWD_COUNT_CONF_PARAMS = (75, 345, 2)
-CHAOS_CONF_PARAMS = (0.70, 0.90, 3)
-ACC_CONF_PARAMS = (-0.5, 0.5, 1)
-SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
 
 
 def classify(spread, chaos, acc, crowd_count=0):
@@ -135,6 +145,7 @@ def classify(spread, chaos, acc, crowd_count=0):
     if confidence_sum <= AGITATION:
         return "NORMAL"
     return "AGITATED"
+
 
 
 def draw_arrows(vis, flow, scale, step=12):
