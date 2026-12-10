@@ -1,20 +1,19 @@
+import glob
 import os
 
 import cv2
 import joblib
-import numpy as np 
+import numpy as np
 from sklearn.ensemble import IsolationForest
 
 from combine.counter import AsyncCrowdCounter, CrowdCounter
 from combine.motion import FRAME_GAP, PROC_WIDTH, compute_flow
-from ml_tester import FEATURES, ZONE_COLS, ZONE_ROWS, ZoneFeatureExtractor
+from joblib_runner import FEATURES, ZONE_COLS, ZONE_ROWS, ZoneFeatureExtractor
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
-VIDEO_PATHS = [
-    os.path.join(PROJECT_ROOT, "assets", "vids", "2.mp4"),
-    os.path.join(PROJECT_ROOT, "assets", "vids", "3.mp4"),
-]
+TRAINING_DIR = os.path.join(PROJECT_ROOT, "assets", "training_vids")
+VIDEO_PATHS = sorted(glob.glob(os.path.join(TRAINING_DIR, "*.mp4")))
 OUTPUT_MODEL_PATH = os.path.join(BASE_DIR, "risk_model.joblib")
 
 

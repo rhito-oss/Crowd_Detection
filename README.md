@@ -1,4 +1,7 @@
 # Combine: Crowd Motion and Crowd Counting
+uv run combine --risk-model D:\projects\Crowd_Detection\Final\tests\risk_model.joblib
+uv run python D:\projects\Crowd_Detection\Final\tests\joblib_trainer.py
+
 
 **Combine** is a real-time crowd monitoring and anomaly detection system that fuses **crowd counting** with **crowd motion analysis** to detect overcrowding and panic events in video streams or live webcam feeds.
 
