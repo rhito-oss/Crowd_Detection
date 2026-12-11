@@ -32,8 +32,7 @@ CHAOS_CONF_PARAMS = (0.70, 0.90, 2)
 ACC_CONF_PARAMS = (-0.5, 0.5, 1)
 SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
 
-
-# 
+ 
 def compute_flow(prev_gray, gray):
     return cv2.calcOpticalFlowFarneback(  
         prev_gray,

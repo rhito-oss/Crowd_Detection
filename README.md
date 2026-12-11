@@ -1,4 +1,9 @@
 # Combine: Crowd Motion and Crowd Counting
+```powershell
+$env:COMBINE_EMAIL_SEND="rhitabrata41@gmail.com"; $env:COMBINE_EMAIL_RECEIVE="saurabhchaturvedi0807@gmail.com";
+$env:COMBINE_EMAIL_PASSWORD="bkpv wihk cesd pfcq"; uv run combine --risk-model D:\projects\Crowd_Detection\Final\tests\risk_model.joblib --no-alert 
+```
+or 
 uv run combine --risk-model D:\projects\Crowd_Detection\Final\tests\risk_model.joblib
 uv run python D:\projects\Crowd_Detection\Final\tests\joblib_trainer.py
 

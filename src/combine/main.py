@@ -46,7 +46,7 @@ ACC_FEATURE_SMOOTH = 0.15
 WARMUP_UPDATES = 8
 TREND_STEPS = 20
 RISK_SENSITIVITY = 1.0
-RISK_SMOOTH = 0.3
+RISK_SMOOTH = 0.12
 RISK_WARN = 0.4
 RISK_DANGER = 0.7
 DEFAULT_RISK_PATH = os.path.join(
@@ -225,7 +225,7 @@ class ZoneRiskScorer:
         scores = self.model.score_samples(feats)
         raw = scores_to_risk(scores, self.t0, self.scale)
         # Gate out empty/inactive zones so empty floors don't trigger false anomalies
-        inactive = (feats[:, FEATURES.index("moving")] < 0.02) | (feats[:, FEATURES.index("speed")] < 0.1)
+        inactive = (feats[:, FEATURES.index("moving")] < 0.05) | (feats[:, FEATURES.index("speed")] < 0.3)
         raw[inactive] = 0.0
         if self.risk is None:
             self.risk = raw
@@ -348,6 +348,7 @@ def play_crowd_alert():
             if mci(f'open "{quoted_path}" type mpegvideo alias {_MCI_ALERT_ALIAS}') != 0:
                 print("Could not open the crowd alert MP3.", file=sys.stderr)
                 return
+                
             _MCI_ALERT_OPEN = True
         mci(f"seek {_MCI_ALERT_ALIAS} to start")
         if mci(f"play {_MCI_ALERT_ALIAS}") != 0:
@@ -377,7 +378,9 @@ def open_source(arg):
 
 def draw_hud(vis, metrics, level, count, infer_ms, fps, view_name, density_lag=None, counter_error=None):
     color = COLORS[level]
-    cv2.rectangle(vis, (0, 0), (360, 195), (40, 40, 40), -1)
+    roi = vis[0:195, 0:360]
+    bg = np.full_like(roi, (20, 20, 20))
+    cv2.addWeighted(bg, 0.8, roi, 0.2, 0, dst=roi)
     cv2.putText(vis, f"Motion: {level}", (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2)
     lag_text = "n/a" if density_lag is None else f"{density_lag}f"
     count_line = (
