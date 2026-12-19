@@ -1,434 +1,203 @@
-# Importing nessesary external libraries
 import argparse
-from collections import deque
-import ctypes
 import os
-import shutil
-import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
 import cv2
-import joblib
-import numpy as np
 
-# Importing functions and deafult model path from the counter file
-from combine.counter import AsyncCrowdCounter, CrowdCounter, DEFAULT_MODEL_PATH
+from combine import motion
+from combine.alerts import AlertPersistence, AudioAlertPlayer, EmailAlertPersistence
+from combine.capture import LatestFrameCapture, open_source, resolve_source_fps
+from combine.counter import DEFAULT_MODEL_PATH, AsyncCrowdCounter, CrowdCounter
 from combine.emailer import send_alert_async
-import combine.motion as motion
-
 from combine.motion import (
     ACC_SMOOTH,
-    CHAOS_LIMIT,
-    COLORS,
-    FAST_SPEED,
     FRAME_GAP,
     PROC_WIDTH,
     SMOOTH,
-    STILL_SPEED,
     WARM_UP_STEPS,
     analyze_flow,
     classify,
     compute_flow,
-    draw_arrows,
-    draw_heat,
 )
+from combine.overlay import DISPLAY_WIDTH, ViewMode, draw_hud, render_overlay
+from combine.risk import ZoneRiskScorer
 
-DISPLAY_WIDTH = 720
-VIEW_NAMES = ["FLOW ARROWS", "FLOW HEAT", "DENSITY OVERLAY", "ZONE RISK", "OFF"]
-
-# Zone Risk (Isolation Forest) settings
-ZONE_ROWS = 3
-ZONE_COLS = 3
-FEATURES = ["count", "speed", "acc", "chaos", "spread", "moving", "count_trend"]
-ACC_IDX = FEATURES.index("acc")
-FEATURE_SMOOTH = 0.25
-ACC_FEATURE_SMOOTH = 0.15
-WARMUP_UPDATES = 8
-TREND_STEPS = 20
-RISK_SENSITIVITY = 1.0
-RISK_SMOOTH = 0.12
-RISK_WARN = 0.4
-RISK_DANGER = 0.7
-DEFAULT_RISK_PATH = os.path.join(
+VIDEO_PATH = "assets/vids/1.mp4"
+MODEL_PATH = DEFAULT_MODEL_PATH
+RISK_MODEL_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "assets",
+    "models",
     "risk_model.joblib",
 )
-VIDEO_PATH = os.path.join("assets", "vids", "4.mp4")
-# VIDEO_PATH = "0"
-
-
-ALERT_HOLD_SECONDS = 0.5
-EMAIL_CONSECUTIVE_AGITATED = 2
-EMAIL_COOLDOWN_SECONDS = 120
-_MCI_ALERT_ALIAS = "combine_crowd_alert"
-_MCI_ALERT_OPEN = False
-
-# Per-video threshold overrides
+INFER_WIDTH = 384
 COUNT_SCALE = 1.0
-match os.path.basename(VIDEO_PATH):
-    case "1.mp4":
-        motion.STILL_SPEED = 1.0
-        motion.FAST_SPEED = 1.5
-        motion.CHAOS_LIMIT = 0.6
-        motion.CROWD_COUNT_CONF_PARAMS = (40, 75, 3)
-        motion.CHAOS_CONF_PARAMS = (0.35, 0.55, 2)
-        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
-        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
-        COUNT_SCALE = 1.0
-
-    case "2.mp4":
-        motion.STILL_SPEED = 1.0
-        motion.FAST_SPEED = 1.0
-        motion.CHAOS_LIMIT = 1.0
-        motion.CROWD_COUNT_CONF_PARAMS = (60, 80, 3)
-        motion.CHAOS_CONF_PARAMS = (0.50, 0.70, 2)
-        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
-        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
-        COUNT_SCALE = 0.7
-    case "3.mp4":
-        motion.STILL_SPEED = STILL_SPEED
-        motion.FAST_SPEED = FAST_SPEED
-        motion.CHAOS_LIMIT = CHAOS_LIMIT
-        motion.CROWD_COUNT_CONF_PARAMS = (250, 800, 3)
-        motion.CHAOS_CONF_PARAMS = (0.80, 0.95, 2)
-        motion.ACC_CONF_PARAMS = (-1.0, 1.0, 1)
-        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
-        COUNT_SCALE = 1.0
-
-    case "4.mp4":
-        motion.STILL_SPEED = STILL_SPEED
-        motion.FAST_SPEED = FAST_SPEED
-        motion.CHAOS_LIMIT = CHAOS_LIMIT
-        motion.CROWD_COUNT_CONF_PARAMS = (100, 400, 3)
-        motion.CHAOS_CONF_PARAMS = (0.70, 0.90, 2)
-        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
-        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
-        COUNT_SCALE = 1.0
-    case "5.mp4":
-        motion.STILL_SPEED = STILL_SPEED
-        motion.FAST_SPEED = FAST_SPEED
-        motion.CHAOS_LIMIT = CHAOS_LIMIT
-        motion.CROWD_COUNT_CONF_PARAMS = (75, 500, 3)
-        motion.CHAOS_CONF_PARAMS = (0.80, 0.90, 2)
-        motion.ACC_CONF_PARAMS = (-0.5, 0.5, 1)
-        motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
-        COUNT_SCALE = 0.9
-
-ALERT_SOUND_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "assets",
-    "crowd_alert.mp3",
-)
+_VIDEO_PRESETS = {
+    "1.mp4": ((40, 75, 3), (0.35, 0.55, 2), (-0.5, 0.5, 1), 1.0),
+    "2.mp4": ((60, 80, 3), (0.50, 0.70, 2), (-0.5, 0.5, 1), 0.7),
+    "3.mp4": ((250, 800, 3), (0.80, 0.95, 2), (-1.0, 1.0, 1), 1.0),
+    "4.mp4": ((100, 400, 3), (0.70, 0.90, 2), (-0.5, 0.5, 1), 1.0),
+    "5.mp4": ((75, 500, 3), (0.80, 0.90, 2), (-0.5, 0.5, 1), 0.9),
+}
+if (_preset := _VIDEO_PRESETS.get(os.path.basename(VIDEO_PATH))) is not None:
+    (
+        motion.CROWD_COUNT_CONF_PARAMS,
+        motion.CHAOS_CONF_PARAMS,
+        motion.ACC_CONF_PARAMS,
+        COUNT_SCALE,
+    ) = _preset
+    motion.SPREAD_CONF_PARAMS = (-0.003, 0.003, 1)
 
 
-class ZoneFeatureExtractor:
-    """Turns (flow, density map) into one feature row per zone."""
+def _zero_smooth():
+    return {"speed": 0.0, "acc": 0.0, "chaos": 0.0, "spread": 0.0, "moving": 0.0}
 
-    def __init__(self, rows=ZONE_ROWS, cols=ZONE_COLS):
-        self.rows = rows
-        self.cols = cols
-        self.n = rows * cols
-        self.reset()
+
+@dataclass
+class MonitorState:
+    prev_gray: object = None
+    prev_speed_ps: float | None = None
+    last_flow_time: float | None = None
+    steps: int = 0
+    frame_idx: int = 0
+    flow: object = None
+    risk: object = None
+    smooth: dict = field(default_factory=_zero_smooth)
+    level: str = "CALM"
+    submitted_seq: int = -1
+    stream_seq: int = 0
+    last_frame: object = None
 
     def reset(self):
-        self.prev_speed = [None] * self.n
-        self.count_hist = [deque(maxlen=TREND_STEPS) for _ in range(self.n)]
-        self.smooth = None
+        self.prev_gray = None
+        self.prev_speed_ps = None
+        self.last_flow_time = None
         self.steps = 0
-
-    def update(self, flow, density_raw, dt):
-        if flow is None or density_raw is None:
-            return None
-
-        fh, fw = flow.shape[:2]
-        dh, dw = density_raw.shape[:2]
-        feats = np.zeros((self.n, len(FEATURES)), dtype=np.float32)
-
-        i = 0
-        for r in range(self.rows):
-            for c in range(self.cols):
-                fy0, fy1 = r * fh // self.rows, (r + 1) * fh // self.rows
-                fx0, fx1 = c * fw // self.cols, (c + 1) * fw // self.cols
-                dy0, dy1 = r * dh // self.rows, (r + 1) * dh // self.rows
-                dx0, dx1 = c * dw // self.cols, (c + 1) * dw // self.cols
-
-                zone = analyze_flow(flow[fy0:fy1, fx0:fx1], self.prev_speed[i], dt)
-                valid = zone.get("valid", True)
-                self.prev_speed[i] = zone["speed"] if valid else None
-
-                count = float(density_raw[dy0:dy1, dx0:dx1].sum())
-                hist = self.count_hist[i]
-                trend = count - hist[0] if len(hist) == hist.maxlen else 0.0
-                hist.append(count)
-
-                feats[i] = [
-                    count,
-                    zone["speed"],
-                    zone["acc"],
-                    zone["chaos"],
-                    zone["spread"],
-                    zone["moving"],
-                    trend,
-                ]
-                i += 1
-
-        if self.smooth is None:
-            self.smooth = feats.copy()
-        else:
-            alpha = np.full(len(FEATURES), FEATURE_SMOOTH, dtype=np.float32)
-            alpha[ACC_IDX] = ACC_FEATURE_SMOOTH
-            self.smooth = (1.0 - alpha) * self.smooth + alpha * feats
-
-        self.steps += 1
-        if self.steps < WARMUP_UPDATES:
-            return None
-        return self.smooth.copy()
-
-
-def scores_to_risk(scores, t0, scale, sensitivity=RISK_SENSITIVITY):
-    denom = max(scale / max(sensitivity, 1e-6), 1e-9)
-    return np.clip((t0 - np.asarray(scores)) / denom, 0.0, 1.0)
-
-
-class ZoneRiskScorer:
-    """Live scoring: features -> Isolation Forest -> smoothed risk per zone."""
-
-    def __init__(self, bundle):
-        self.model = bundle["model"]
-        self.t0 = bundle["t0"]
-        self.scale = bundle["scale"]
-        self.rows = bundle.get("rows", ZONE_ROWS)
-        self.cols = bundle.get("cols", ZONE_COLS)
-        self.extractor = ZoneFeatureExtractor(self.rows, self.cols)
+        self.frame_idx = 0
+        self.flow = None
         self.risk = None
+        self.smooth = _zero_smooth()
+        self.level = "CALM"
 
-    @classmethod
-    def load_or_none(cls, path):
-        if not os.path.isfile(path):
-            print(f"Risk model not found at '{path}'. Zone risk is disabled.")
-            return None
-        bundle = joblib.load(path)
-        if bundle.get("features") != FEATURES:
-            print("Risk model was trained with different features. Zone risk is disabled.")
-            return None
-        return cls(bundle)
 
-    def reset(self):
-        self.extractor.reset()
-        self.risk = None
+def _step_motion(state, frame, count, density, dt, is_file, risk_scorer):
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (PROC_WIDTH, max(1, int(h * PROC_WIDTH / w))))
+    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
 
-    def update(self, flow, density_raw, dt):
-        feats = self.extractor.update(flow, density_raw, dt)
-        if feats is None:
-            return None
-        scores = self.model.score_samples(feats)
-        raw = scores_to_risk(scores, self.t0, self.scale)
-        # Gate out empty/inactive zones so empty floors don't trigger false anomalies
-        inactive = (feats[:, FEATURES.index("moving")] < 0.05) | (feats[:, FEATURES.index("speed")] < 0.3)
-        raw[inactive] = 0.0
-        if self.risk is None:
-            self.risk = raw
+    updated = False
+    if state.prev_gray is None:
+        state.prev_gray = gray
+        state.last_flow_time = time.perf_counter()
+    elif state.frame_idx % FRAME_GAP == 0:
+        if is_file:
+            flow_dt = dt
         else:
-            self.risk = (1.0 - RISK_SMOOTH) * self.risk + RISK_SMOOTH * raw
-        return self.risk.reshape(self.rows, self.cols)
+            now_perf = time.perf_counter()
+            flow_dt = min(max(now_perf - (state.last_flow_time or now_perf), 1e-3), 1.0)
+            state.last_flow_time = now_perf
 
+        state.flow = compute_flow(state.prev_gray, gray)
+        state.prev_gray = gray
+        raw = analyze_flow(state.flow, state.prev_speed_ps, flow_dt)
 
-def _risk_color(r):
-    if r >= RISK_DANGER:
-        return (0, 0, 255)
-    if r >= RISK_WARN:
-        return (0, 220, 255)
-    return (0, 200, 0)
-
-
-def draw_zone_risk(vis, risk):
-    rows, cols = risk.shape
-    h, w = vis.shape[:2]
-
-    overlay = vis.copy()
-    for r in range(rows):
-        for c in range(cols):
-            if risk[r, c] >= RISK_WARN:
-                x0, x1 = c * w // cols, (c + 1) * w // cols
-                y0, y1 = r * h // rows, (r + 1) * h // rows
-                cv2.rectangle(overlay, (x0, y0), (x1, y1), _risk_color(risk[r, c]), -1)
-    cv2.addWeighted(overlay, 0.3, vis, 0.7, 0, dst=vis)
-
-    for r in range(rows):
-        for c in range(cols):
-            x0, x1 = c * w // cols, (c + 1) * w // cols
-            y0, y1 = r * h // rows, (r + 1) * h // rows
-            color = _risk_color(risk[r, c])
-            cv2.rectangle(vis, (x0, y0), (x1, y1), color, 1)
-            text = f"{risk[r, c] * 100:.0f}%"
-            (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
-            tx = x0 + (x1 - x0 - tw) // 2
-            ty = y0 + (y1 - y0 + th) // 2
-            cv2.putText(vis, text, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
-            cv2.putText(vis, text, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
-
-
-class EmailAlertPersistence:
-
-    def __init__(self, consecutive_required, cooldown_seconds):
-        self.consecutive_required = consecutive_required
-        self.cooldown_seconds = cooldown_seconds
-        self.consecutive_agitated = 0
-        self.last_sent_at = None
-
-    def reset(self):
-        self.consecutive_agitated = 0
-
-    def update(self, level, now):
-        if level != "AGITATED":
-            self.consecutive_agitated = 0
-            return False
-        self.consecutive_agitated += 1
-        if self.consecutive_agitated < self.consecutive_required:
-            return False
-        if self.last_sent_at is not None and now - self.last_sent_at < self.cooldown_seconds:
-            return False
-        self.last_sent_at = now
-        self.consecutive_agitated = 0
-        return True
-
-
-class AlertPersistence:
-
-    def __init__(self, hold_seconds):
-        self.hold_seconds = hold_seconds
-        self.agitated_since = None
-        self.played = False
-
-    def reset(self):
-        self.agitated_since = None
-        self.played = False
-
-    def update(self, level, now):
-        if level != "AGITATED":
-            self.reset()
-            return False
-        if self.agitated_since is None:
-            self.agitated_since = now
-            return False
-        if now - self.agitated_since >= self.hold_seconds and not self.played:
-            self.played = True
-            return True
-        return False
-
-
-def play_crowd_alert():
-    global _MCI_ALERT_OPEN
-    if not os.path.isfile(ALERT_SOUND_PATH):
-        print(f"Alert sound not found: {ALERT_SOUND_PATH}", file=sys.stderr)
-        return
-
-    ffplay = shutil.which("ffplay")
-    if ffplay:
-        try:
-            subprocess.Popen(
-                [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", ALERT_SOUND_PATH],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        for key in state.smooth:
+            alpha = ACC_SMOOTH if key == "acc" else SMOOTH
+            state.smooth[key] = (
+                raw[key]
+                if state.steps == 0
+                else (1 - alpha) * state.smooth[key] + alpha * raw[key]
             )
-            return
-        except OSError as exc:
-            print(f"Could not start ffplay for the crowd alert: {exc}", file=sys.stderr)
 
-    if os.name == "nt":
-        winmm = ctypes.WinDLL("winmm")
+        state.prev_speed_ps = raw["speed"] if raw["valid"] else None
+        state.steps += 1
+        if state.steps < WARM_UP_STEPS:
+            state.smooth["acc"] = 0.0
 
-        def mci(command):
-            return winmm.mciSendStringW(command, None, 0, 0)
-
-        if not _MCI_ALERT_OPEN:
-            quoted_path = ALERT_SOUND_PATH.replace('"', '')
-            if mci(f'open "{quoted_path}" type mpegvideo alias {_MCI_ALERT_ALIAS}') != 0:
-                print("Could not open the crowd alert MP3.", file=sys.stderr)
-                return
-                
-            _MCI_ALERT_OPEN = True
-        mci(f"seek {_MCI_ALERT_ALIAS} to start")
-        if mci(f"play {_MCI_ALERT_ALIAS}") != 0:
-            print("Could not play the crowd alert MP3.", file=sys.stderr)
-        return
-
-    print("MP3 alert playback requires ffplay on this platform.", file=sys.stderr)
-
-
-def open_source(arg):
-    if arg.isdigit():
-        backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
-        print(f"Opening webcam {arg}...")
-        cap = cv2.VideoCapture(int(arg), backend)
-        try:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        except cv2.error as exc:
-            print(f"Warning: could not set webcam format: {exc}", file=sys.stderr)
-        return cap, False
-    if not os.path.isfile(arg):
-        print(f"Error: file not found: {arg}", file=sys.stderr)
-        print(f"Current folder: {os.getcwd()}", file=sys.stderr)
-        sys.exit(1)
-    print(f"Opening video: {arg}")
-    return cv2.VideoCapture(arg), True
-
-
-def draw_hud(vis, metrics, level, count, infer_ms, fps, view_name, density_lag=None, counter_error=None):
-    color = COLORS[level]
-    roi = vis[0:195, 0:360]
-    bg = np.full_like(roi, (20, 20, 20))
-    cv2.addWeighted(bg, 0.8, roi, 0.2, 0, dst=roi)
-    cv2.putText(vis, f"Motion: {level}", (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2)
-    lag_text = "n/a" if density_lag is None else f"{density_lag}f"
-    count_line = (
-        "Count : inference error"
-        if counter_error
-        else f"Count : {count} (DM-Count {infer_ms:.0f} ms, lag {lag_text})"
-    )
-    lines = [
-        count_line,
-        f"Accel : {metrics['acc']:+.1f}  (%w/s^2)",
-        f"Speed : {metrics['speed']:.2f}  (% width/s)",
-        f"Chaos : {metrics['chaos']:.2f}  (0-1)",
-        f"Spread: {metrics['spread']:+.3f}",
-        f"Moving: {metrics['moving'] * 100:.0f}% of frame",
-        f"View  : {view_name}",
-    ]
-    for i, text in enumerate(lines):
-        cv2.putText(
-            vis, text, (10, 52 + i * 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1
+        state.level = classify(
+            state.smooth["spread"],
+            state.smooth["chaos"],
+            state.smooth["acc"],
+            count,
         )
-    cv2.putText(
-        vis, f"FPS {fps:.0f}", (vis.shape[1] - 105, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2
+        if (
+            risk_scorer is not None
+            and (new_risk := risk_scorer.update(state.flow, density, flow_dt))
+            is not None
+        ):
+            state.risk = new_risk
+        updated = True
+
+    state.frame_idx += 1
+    return updated
+
+
+def _render_frame(frame, state, status, view_mode, show_hud, fps, cap, is_live_stream):
+    density, count, infer_ms, result_seq, counter_error = status
+    density_lag = (
+        state.submitted_seq - result_seq
+        if state.submitted_seq >= 0 and result_seq >= 0
+        else None
     )
+    h, w = frame.shape[:2]
+    vis_left = cv2.resize(frame, (DISPLAY_WIDTH, max(1, int(h * DISPLAY_WIDTH / w))))
+    vis = render_overlay(vis_left, view_mode, state.flow, density, state.risk)
+    if show_hud:
+        draw_hud(
+            vis,
+            state.smooth,
+            state.level,
+            count,
+            infer_ms,
+            fps,
+            view_mode,
+            density_lag=density_lag,
+            counter_error=counter_error,
+            stream_latency_ms=cap.get_latency_ms() if is_live_stream else None,
+        )
+    return vis
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Combined Crowd Motion (Farneback) + Crowd Counting (DM-Count)")
-    parser.add_argument("--model", default=DEFAULT_MODEL_PATH, help="Path to DM-Count .pth checkpoint")
-    parser.add_argument("--risk-model", default=DEFAULT_RISK_PATH, help="Path to risk_model.joblib")
-    parser.add_argument("--save", default=None, help="Optional output .mp4 path to record")
+    parser = argparse.ArgumentParser(
+        description="Combined Crowd Motion (Farneback) + Crowd Counting (DM-Count)"
+    )
+    parser.add_argument(
+        "--source",
+        default=VIDEO_PATH,
+        help="Video file path, webcam index (e.g. 0), or stream URL",
+    )
+    parser.add_argument(
+        "--model", default=MODEL_PATH, help="Path to DM-Count .pth checkpoint"
+    )
+    parser.add_argument(
+        "--risk-model", default=RISK_MODEL_PATH, help="Path to risk_model.joblib"
+    )
+    parser.add_argument(
+        "--infer-width",
+        type=int,
+        default=INFER_WIDTH,
+        help="Max width before DM-Count inference",
+    )
+    parser.add_argument(
+        "--save", default=None, help="Optional output .mp4 path to record"
+    )
     parser.add_argument(
         "--loop",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Loop video playback (enabled by default; use --no-loop to stop at the end)",
+        help="Loop video playback",
     )
     parser.add_argument(
         "--alert",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Play audio alert on AGITATED state (enabled by default; use --no-alert to disable)",
+        help="Enable AGITATED alerts",
     )
     return parser.parse_args()
-
-
-def main():
-    args = parse_args()
-    run_source(VIDEO_PATH, args)
 
 
 def run_source(source, args):
@@ -437,173 +206,167 @@ def run_source(source, args):
         print("Error: could not open the source.", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Loading DM-Count model from {args.model}...")
-    counter = AsyncCrowdCounter(CrowdCounter(model_path=args.model, count_scale=COUNT_SCALE)).start()
-    risk_scorer = ZoneRiskScorer.load_or_none(args.risk_model)
+    print(f"Loading DM-Count ({args.model}) and risk model ({args.risk_model})...")
+    state = MonitorState()
+    is_live_stream = isinstance(cap, LatestFrameCapture)
+    pending_frame = None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        counter_fut = pool.submit(
+            CrowdCounter,
+            model_path=args.model,
+            count_scale=COUNT_SCALE,
+            max_infer_width=args.infer_width,
+        )
+        risk_fut = pool.submit(ZoneRiskScorer.load_or_none, args.risk_model)
+
+        counter_sync = counter_fut.result()
+        print(
+            f"DM-Count ready on {counter_sync.device} (infer width: {args.infer_width})"
+        )
+        counter = AsyncCrowdCounter(counter_sync).start()
+        if is_live_stream:
+            _, fresh, next_seq = cap.read_if_new(state.stream_seq, wait_timeout=0.0)
+            if fresh is not None:
+                state.stream_seq = next_seq
+                state.last_frame = fresh
+                pending_frame = fresh
+                state.submitted_seq = counter.submit(fresh, copy=False)
+        else:
+            ok, seed = cap.read()
+            if ok and seed is not None:
+                state.last_frame = seed
+                pending_frame = seed
+                state.submitted_seq = counter.submit(seed, copy=False)
+        risk_scorer = risk_fut.result()
+
+    audio_persist = AlertPersistence()
+    email_persist = EmailAlertPersistence()
+    player = AudioAlertPlayer()
 
     window = "Combined Crowd Analysis (Farneback + DM-Count)"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
 
-    video_fps = cap.get(cv2.CAP_PROP_FPS)
-    if not video_fps or video_fps < 1 or video_fps > 240:
-        video_fps = 30.0
-    dt = FRAME_GAP / video_fps
-    print(f"Source FPS: {video_fps:.1f}, time step between flow updates: {dt:.3f}s")
-
-    prev_gray = None
-    prev_speed_ps = None
-    steps = 0
-    frame_idx = 0
-    flow = None
-    risk = None
-    smooth = {"speed": 0.0, "acc": 0.0, "chaos": 0.0, "spread": 0.0, "moving": 0.0}
-    level = "CALM"
-    view = 1  # 0 = arrows, 1 = flow heat, 2 = density overlay, 3 = off
-    paused = False
-    fps = 0.0
-    prev_time = time.time()
-    last_print = 0.0
-    display = None
-    writer = None
-    alert_persistence = AlertPersistence(ALERT_HOLD_SECONDS)
-    email_alert_persistence = EmailAlertPersistence(
-        EMAIL_CONSECUTIVE_AGITATED, EMAIL_COOLDOWN_SECONDS
+    video_fps = resolve_source_fps(cap)
+    file_dt = FRAME_GAP / video_fps
+    print(
+        f"Source FPS: {video_fps:.1f}, time step between flow updates: {file_dt:.3f}s"
     )
-    last_counter_error = None
+    print("Running. q/ESC = quit, SPACE = pause, V = change view, H = toggle HUD")
 
-    print("Running. q/ESC = quit, SPACE = pause, V = change view")
+    view_mode, show_hud, paused = ViewMode.FLOW_HEAT, True, False
+    fps, prev_time, last_print = 0.0, time.time(), 0.0
+    display, writer, last_counter_error = None, None, None
+
+    def _reset_all():
+        state.reset()
+        audio_persist.reset()
+        email_persist.reset()
+        if risk_scorer is not None:
+            risk_scorer.reset()
 
     try:
         while True:
             if not paused:
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    if is_file:
-                        if args.loop:
-                            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                            prev_gray = None
-                            prev_speed_ps = None
-                            frame_idx = 0
-                            flow = None
-                            steps = 0
-                            smooth = {key: 0.0 for key in smooth}
-                            level = "CALM"
-                            alert_persistence.reset()
-                            email_alert_persistence.reset()
-                            if risk_scorer is not None:
-                                risk_scorer.reset()
-                            risk = None
-                            continue
-                        print("End of video.")
-                        break
-                    time.sleep(0.05)
-                    continue
-
-                submitted_seq = counter.submit(frame)
-                density, count, infer_ms, result_seq, counter_error = counter.get_latest_status()
-                density_lag = submitted_seq - result_seq if result_seq >= 0 else None
-                if counter_error and counter_error != last_counter_error:
-                    print(f"Crowd counter inference failed: {counter_error}", file=sys.stderr)
-                last_counter_error = counter_error
-
-                h, w = frame.shape[:2]
-                proc_h = int(h * PROC_WIDTH / w)
-                small = cv2.resize(frame, (PROC_WIDTH, proc_h))
-                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-                gray = cv2.GaussianBlur(gray, (5, 5), 0)
-
-                if prev_gray is None:
-                    prev_gray = gray
-                elif frame_idx % FRAME_GAP == 0:
-                    flow = compute_flow(prev_gray, gray)
-                    prev_gray = gray
-                    raw = analyze_flow(flow, prev_speed_ps, dt)
-                    for k in smooth:
-                        if steps == 0:
-                            smooth[k] = raw[k]
-                        else:
-                            alpha = ACC_SMOOTH if k == "acc" else SMOOTH
-                            smooth[k] = (1 - alpha) * smooth[k] + alpha * raw[k]
-                    prev_speed_ps = raw["speed"] if raw["valid"] else None
-                    steps += 1
-                    if steps < WARM_UP_STEPS:
-                        smooth["acc"] = 0.0
-
-                    level = classify(smooth["spread"], smooth["chaos"], smooth["acc"], count)
-                    if risk_scorer is not None:
-                        new_risk = risk_scorer.update(flow, density, dt)
-                        if new_risk is not None:
-                            risk = new_risk
-
-                    now = time.time()
-                    if args.alert and alert_persistence.update(level, now):
-                        play_crowd_alert()
-                    if args.alert and email_alert_persistence.update(level, now):
-                        send_alert_async(
-                            subject="ALERT! Agitated Crowd Detected",
-                            body=f"State: {level} | Count: {count} | Chaos: {smooth['chaos']:.2f} | Spread: {smooth['spread']:.3f}",
-                        )
-
-                    if now - last_print > 1.0:
-                        print(
-                            f"{level:8s} count={count:4d} speed={smooth['speed']:.2f}%w/s "
-                            f"acc={smooth['acc']:+.1f} "
-                            f"chaos={smooth['chaos']:.2f} spread={smooth['spread']:+.3f}"
-                        )
-                        last_print = now
-                frame_idx += 1
-
-                disp_h = int(h * DISPLAY_WIDTH / w)
-                vis_left = cv2.resize(frame, (DISPLAY_WIDTH, disp_h))
-
-                if view == 0:
-                    if flow is not None:
-                        draw_arrows(vis_left, flow, DISPLAY_WIDTH / PROC_WIDTH)
-                    vis = vis_left
-                elif view == 1:
-                    vis = draw_heat(vis_left, flow) if flow is not None else vis_left
-                elif view == 2:
-                    if density is not None:
-                        dens_resized = cv2.resize(density, (DISPLAY_WIDTH, disp_h), interpolation=cv2.INTER_LINEAR)
-                        vis = cv2.addWeighted(vis_left, 0.55, dens_resized, 0.45, 0)
-                    else:
-                        vis = vis_left
-                elif view == 3:
-                    vis = vis_left
-                    if risk is not None:
-                        draw_zone_risk(vis, risk)
+                frame, got_new = None, False
+                if pending_frame is not None:
+                    frame = pending_frame
+                    got_new = True
+                    pending_frame = None
+                elif is_live_stream:
+                    ok, fresh, next_seq = cap.read_if_new(state.stream_seq)
+                    if fresh is not None:
+                        state.stream_seq = next_seq
+                        state.last_frame = fresh
+                        frame = fresh
+                        got_new = True
+                        state.submitted_seq = counter.submit(fresh, copy=False)
+                    elif state.last_frame is not None:
+                        frame = state.last_frame
+                    elif not ok:
+                        time.sleep(0.03)
                 else:
-                    vis = vis_left
+                    ok, frame = cap.read()
+                    if ok and frame is not None:
+                        state.last_frame, got_new = frame, True
+                        state.submitted_seq = counter.submit(frame, copy=False)
+                    elif is_file:
+                        if args.loop and state.frame_idx > 0:
+                            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                            _reset_all()
+                            frame = None
+                        else:
+                            print("End of video.")
+                            break
+                    else:
+                        time.sleep(0.03)
+                        frame = None
 
-                t = time.time()
-                if t > prev_time:
-                    inst = 1.0 / (t - prev_time)
-                    fps = 0.9 * fps + 0.1 * inst if fps > 0 else inst
-                prev_time = t
-
-                draw_hud(
-                    vis,
-                    smooth,
-                    level,
-                    count,
-                    infer_ms,
-                    fps,
-                    VIEW_NAMES[view],
-                    density_lag=density_lag,
-                    counter_error=counter_error,
-                )
-                display = vis
-
-                if args.save and display is not None:
-                    if writer is None:
-                        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-                        writer = cv2.VideoWriter(
-                            args.save,
-                            fourcc,
-                            video_fps,
-                            (display.shape[1], display.shape[0]),
+                if frame is not None:
+                    status = counter.get_latest_status()
+                    density, count, _, _, counter_error = status
+                    if counter_error and counter_error != last_counter_error:
+                        print(
+                            f"Crowd counter inference failed: {counter_error}",
+                            file=sys.stderr,
                         )
-                    writer.write(display)
+                    last_counter_error = counter_error
+
+                    if got_new:
+                        flow_updated = _step_motion(
+                            state, frame, count, density, file_dt, is_file, risk_scorer
+                        )
+                        now = time.time()
+                        if flow_updated:
+                            if args.alert and audio_persist.update(state.level, now):
+                                player.play()
+                            if args.alert and email_persist.update(state.level, now):
+                                send_alert_async(
+                                    subject="ALERT! Agitated Crowd Detected",
+                                    body=(
+                                        f"State: {state.level} | Count: {count} | "
+                                        f"Chaos: {state.smooth['chaos']:.2f} | "
+                                        f"Spread: {state.smooth['spread']:.3f}"
+                                    ),
+                                )
+                            if now - last_print > 1.0:
+                                lat = cap.get_latency_ms() if is_live_stream else None
+                                lat_str = (
+                                    f" latency={lat:.0f}ms" if lat is not None else ""
+                                )
+                                print(
+                                    f"{state.level:8s} count={count:4d} "
+                                    f"speed={state.smooth['speed']:.2f}%w/s "
+                                    f"acc={state.smooth['acc']:+.1f} "
+                                    f"chaos={state.smooth['chaos']:.2f} "
+                                    f"spread={state.smooth['spread']:+.3f}{lat_str}"
+                                )
+                                last_print = now
+
+                        if now > prev_time:
+                            inst = 1.0 / (now - prev_time)
+                            fps = 0.9 * fps + 0.1 * inst if fps > 0 else inst
+                        prev_time = now
+
+                    display = _render_frame(
+                        frame,
+                        state,
+                        status,
+                        view_mode,
+                        show_hud,
+                        fps,
+                        cap,
+                        is_live_stream,
+                    )
+                    if got_new and args.save:
+                        if writer is None:
+                            writer = cv2.VideoWriter(
+                                args.save,
+                                cv2.VideoWriter_fourcc(*"mp4v"),
+                                video_fps,
+                                (display.shape[1], display.shape[0]),
+                            )
+                        writer.write(display)
 
             if display is not None:
                 cv2.imshow(window, display)
@@ -613,29 +376,44 @@ def run_source(source, args):
                 break
             if key == ord(" "):
                 paused = not paused
-                alert_persistence.reset()
                 if not paused:
-                    prev_gray = None
-                    prev_speed_ps = None
-                    frame_idx = 0
-                    flow = None
-                    steps = 0
-                    smooth = {key: 0.0 for key in smooth}
-                    level = "CALM"
+                    _reset_all()
                 prev_time = time.time()
-            if key == ord("v"):
-                view = (view + 1) % len(VIEW_NAMES)
+            elif key in (ord("v"), ord("V"), ord("h"), ord("H")):
+                if key in (ord("v"), ord("V")):
+                    view_mode = ViewMode((view_mode + 1) % len(ViewMode))
+                else:
+                    show_hud = not show_hud
+                if paused and state.last_frame is not None:
+                    display = _render_frame(
+                        state.last_frame,
+                        state,
+                        counter.get_latest_status(),
+                        view_mode,
+                        show_hud,
+                        fps,
+                        cap,
+                        is_live_stream,
+                    )
+                    cv2.imshow(window, display)
+
             if cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
                 break
     except KeyboardInterrupt:
         pass
     finally:
         counter.stop()
+        player.close()
         if writer is not None:
             writer.release()
             print(f"Saved output video to: {args.save}")
         cap.release()
         cv2.destroyAllWindows()
+
+
+def main():
+    args = parse_args()
+    run_source(args.source, args)
 
 
 if __name__ == "__main__":

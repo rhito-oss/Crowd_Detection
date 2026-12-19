@@ -4,11 +4,11 @@ import os
 import cv2
 import joblib
 import numpy as np
+from joblib_runner import FEATURES, ZONE_COLS, ZONE_ROWS, ZoneFeatureExtractor
 from sklearn.ensemble import IsolationForest
 
 from combine.counter import AsyncCrowdCounter, CrowdCounter
 from combine.motion import FRAME_GAP, PROC_WIDTH, compute_flow
-from joblib_runner import FEATURES, ZONE_COLS, ZONE_ROWS, ZoneFeatureExtractor
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
@@ -85,7 +85,9 @@ def main():
             all_features.append(feats)
 
     if not all_features:
-        raise RuntimeError("No training samples were collected from the provided videos.")
+        raise RuntimeError(
+            "No training samples were collected from the provided videos."
+        )
 
     X = np.vstack(all_features)
     print(f"Training IsolationForest on {len(X)} total zone samples...")
